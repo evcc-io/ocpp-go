@@ -421,7 +421,7 @@ func NewCSMS(endpoint *ocppj.Server, server ws.Server) CSMS {
 	}
 	server.AddSupportedSubprotocol(types.V201Subprotocol)
 	if endpoint == nil {
-		endpoint = ocppj.NewServer(server, nil, nil,
+		endpoint = ocppj.NewServer(server.ForSubprotocol(types.V201Subprotocol), nil, nil,
 			authorization.Profile,
 			availability.Profile,
 			data.Profile,
@@ -440,7 +440,6 @@ func NewCSMS(endpoint *ocppj.Server, server ws.Server) CSMS {
 			transactions.Profile,
 		)
 	}
-	endpoint.SetSubprotocol(types.V201Subprotocol)
 	cs := newCSMS(endpoint)
 	cs.server.SetRequestHandler(func(client ws.Channel, request ocpp.Request, requestId string, action string) {
 		cs.handleIncomingRequest(client, request, requestId, action)

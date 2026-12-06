@@ -229,6 +229,7 @@ type message struct {
 // Don't use a websocket directly, but refer to Server and Client.
 type webSocket struct {
 	connection         *websocket.Conn
+	subprotocol        string
 	mutex              sync.RWMutex
 	id                 string
 	outQueue           chan message
@@ -250,6 +251,7 @@ func newWebSocket(id string, conn *websocket.Conn, tlsState *tls.ConnectionState
 	w := &webSocket{
 		id:                 id,
 		connection:         conn,
+		subprotocol:        conn.Subprotocol(),
 		mutex:              sync.RWMutex{},
 		tlsConnectionState: tlsState,
 		outQueue:           make(chan message, 2),
@@ -280,8 +282,9 @@ func (w *webSocket) TLSConnectionState() *tls.ConnectionState {
 }
 
 // Subprotocol returns the negotiated websocket subprotocol for this channel.
+// It remains available after the connection was closed.
 func (w *webSocket) Subprotocol() string {
-	return w.connection.Subprotocol()
+	return w.subprotocol
 }
 
 func (w *webSocket) IsConnected() bool {

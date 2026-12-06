@@ -1248,6 +1248,111 @@ func (s *WebSocketSuite) TestSubprotocolSelectorDefaultBehavior() {
 	}
 }
 
+func (s *WebSocketSuite) TestSubprotocolSelectorInvalid() {
+	s.server.AddSupportedSubprotocol("proto1")
+	s.server.AddSupportedSubprotocol("proto2")
+	// Supported by the server, but not requested by the client
+	s.server.SetSubprotocolSelector(func(string, []string) string {
+		return "proto2"
+	})
+	go s.server.Start(serverPort, serverPath)
+	time.Sleep(100 * time.Millisecond)
+
+	disconnectC := make(chan error, 1)
+	s.client.SetDisconnectedHandler(func(err error) {
+		s.client.SetDisconnectedHandler(nil)
+		disconnectC <- err
+	})
+	s.client.AddOption(func(dialer *websocket.Dialer) {
+		dialer.Subprotocols = []string{"proto1"}
+	})
+	u := url.URL{Scheme: "ws", Host: fmt.Sprintf("localhost:%v", serverPort), Path: testPath}
+	s.Require().NoError(s.client.Start(u.String()))
+
+	select {
+	case err := <-disconnectC:
+		var wsErr *websocket.CloseError
+		s.Require().ErrorAs(err, &wsErr)
+		s.Equal(websocket.CloseProtocolError, wsErr.Code)
+	case <-time.After(1 * time.Second):
+		s.Fail("timeout waiting for client disconnect")
+	}
+}
+
+func (s *WebSocketSuite) TestForSubprotocol() {
+	type event struct{ handler, id string }
+	protocols := []string{"proto1", "proto2"}
+	events := make(map[string]chan event)
+	startedC := make(chan string, len(protocols))
+
+	for _, proto := range protocols {
+		proto := proto
+		eventC := make(chan event, 4)
+		events[proto] = eventC
+		view := s.server.ForSubprotocol(proto)
+		view.SetCheckClientHandler(func(id string, r *http.Request) bool {
+			eventC <- event{"check", id}
+			return true
+		})
+		view.SetNewClientHandler(func(ws Channel) {
+			eventC <- event{"connected " + ws.Subprotocol(), ws.ID()}
+		})
+		view.SetMessageHandler(func(ws Channel, data []byte) error {
+			eventC <- event{"message " + string(data), ws.ID()}
+			return nil
+		})
+		view.SetDisconnectedClientHandler(func(ws Channel) {
+			eventC <- event{"disconnected " + ws.Subprotocol(), ws.ID()}
+		})
+		// Every view is started, the shared server only once
+		go func() {
+			view.Start(serverPort, serverPath)
+			startedC <- proto
+		}()
+	}
+	s.Equal(protocols, s.server.upgrader.Subprotocols)
+	time.Sleep(100 * time.Millisecond)
+	s.Empty(startedC, "Start must block while the server is running")
+
+	expect := func(proto string, expected event) {
+		select {
+		case actual := <-events[proto]:
+			s.Equal(expected, actual)
+		case <-time.After(1 * time.Second):
+			s.Failf("timeout", "waiting for %v on %s", expected, proto)
+		}
+	}
+
+	for _, proto := range protocols {
+		proto := proto
+		client := newWebsocketClient(s.T(), nil)
+		client.AddOption(func(dialer *websocket.Dialer) {
+			dialer.Subprotocols = []string{proto}
+		})
+		u := url.URL{Scheme: "ws", Host: fmt.Sprintf("localhost:%v", serverPort), Path: "/ws/" + proto}
+		s.Require().NoError(client.Start(u.String()))
+		expect(proto, event{"check", proto})
+		expect(proto, event{"connected " + proto, proto})
+		s.Require().NoError(client.Write([]byte("hello")))
+		expect(proto, event{"message hello", proto})
+		client.Stop()
+		expect(proto, event{"disconnected " + proto, proto})
+	}
+	// Handlers of a view never see the other subprotocol
+	for _, proto := range protocols {
+		s.Empty(events[proto])
+	}
+
+	s.server.Stop()
+	for range protocols {
+		select {
+		case <-startedC:
+		case <-time.After(1 * time.Second):
+			s.Fail("timeout waiting for Start to return")
+		}
+	}
+}
+
 func (s *WebSocketSuite) TestSetServerTimeoutConfig() {
 	disconnected := make(chan struct{})
 	s.server.SetNewClientHandler(func(ws Channel) {

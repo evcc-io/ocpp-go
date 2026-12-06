@@ -11,13 +11,13 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/lorenzodonini/ocpp-go/multiplex"
 	ocpp16 "github.com/lorenzodonini/ocpp-go/ocpp1.6"
 	"github.com/lorenzodonini/ocpp-go/ocpp1.6/core"
 	"github.com/lorenzodonini/ocpp-go/ocpp1.6/types"
 	ocpp2 "github.com/lorenzodonini/ocpp-go/ocpp2.0.1"
 	"github.com/lorenzodonini/ocpp-go/ocpp2.0.1/provisioning"
 	types2 "github.com/lorenzodonini/ocpp-go/ocpp2.0.1/types"
+	"github.com/lorenzodonini/ocpp-go/ws"
 )
 
 // OCPP 1.6 handler
@@ -77,13 +77,11 @@ func (h *ocpp201Handler) OnNotifyReport(chargingStationId string, request *provi
 }
 
 func main() {
-	// Create multiplex server with shared WebSocket server
-	mux := multiplex.NewServer()
-
-	// Create OCPP servers using the shared WebSocket server.
+	// Create OCPP servers using a shared WebSocket server.
 	// You can create only the servers you need.
-	cs := ocpp16.NewCentralSystem(nil, mux.WebSocketServer())
-	csms := ocpp2.NewCSMS(nil, mux.WebSocketServer())
+	server := ws.NewServer()
+	cs := ocpp16.NewCentralSystem(nil, server)
+	csms := ocpp2.NewCSMS(nil, server)
 
 	// Register OCPP 1.6 handlers
 	cs.SetCoreHandler(&ocpp16Handler{})
@@ -110,8 +108,8 @@ func main() {
 	fmt.Println("Clients can connect with either protocol. The server will negotiate")
 	fmt.Println("based on the Sec-WebSocket-Protocol header.")
 
-	// Start both OCPP servers - ws.Server.Start() is idempotent,
-	// so only the first call actually starts the server
+	// Start both OCPP servers. The shared WebSocket server is started once,
+	// both calls block until it is stopped
 	go cs.Start(8080, "/ocpp/{id}")
 	csms.Start(8080, "/ocpp/{id}")
 }
